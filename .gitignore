@@ -1,0 +1,13 @@
+data/raw/*
+!data/raw/.gitkeep
+data/processed/
+artifacts/
+artifacts_backup*/
+__pycache__/
+*.py[cod]
+.venv/
+.claude/
+work/
+outputs/
+.env
+*.log
