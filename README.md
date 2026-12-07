@@ -2,6 +2,40 @@
 
 공개 데이터와 합법적으로 수집·보유한 댓글을 표준화해 학습하고, 채팅 문장을 `0~1` 유해 점수로 반환하는 API의 출발점입니다. 넥슨 사례처럼 점수 산출과 서비스 조치(경고·가림·신고 검토 등)는 분리했습니다. API는 자동 제재를 하지 않습니다. 반복 입력은 메모리 LRU 캐시에 저장해 재추론을 줄입니다.
 
+## 팀원 실행 방법 (게임 서버 연동)
+
+학습된 모델 `artifacts/model.joblib`이 저장소에 들어 있어서 따로 받거나 학습할 필요가 없습니다. 이 폴더에서 실행합니다.
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+```powershell
+$env:OMP_NUM_THREADS=1
+```
+
+```powershell
+python -m uvicorn src.api:app --host 127.0.0.1 --port 8001 --workers 4
+```
+
+워커를 4개 띄우세요. 1개로는 욕설 30건이 동시에 들어올 때 대부분 200ms를 넘었습니다(4개는 p95 126ms). 응답이 `realtime`의 500ms 타임아웃을 넘으면 원문이 그대로 전달됩니다.
+
+`http://localhost:8001/health`가 `"status":"ok"`면 준비된 것입니다. 그다음 `realtime/.env`에 `BADWORD_API_URL=http://localhost:8001`을 넣습니다(`api/`가 8000을 쓰므로 8001을 씁니다).
+
+- 모델은 Kaggle [Korean Hate Chat Data](https://www.kaggle.com/datasets/tanat05/korean-hate-chat-data/versions/7)(tanat05, v7, CC BY-NC-SA 4.0)와 직접 라벨링한 댓글로 학습했습니다. **비영리 교육 목적으로만** 사용하고, 재배포할 때는 출처와 같은 라이선스를 밝혀야 합니다.
+- `joblib` 파일은 불러올 때 코드가 실행될 수 있습니다. 이 저장소에서 받은 파일만 사용하세요.
+
+## 마스킹 API
+
+`POST /v1/mask`, 요청 `{"text": "채팅 문장", "threshold": 0.95}` → 응답 `{"score": 0.99, "masked": "너 진짜 *****"}`. `realtime`이 이 API를 씁니다.
+
+- 문장 점수가 `threshold` 이상일 때만 가립니다. 글자 수와 띄어쓰기는 그대로입니다.
+- 어절을 하나씩 다시 채점해 0.77 이상인 어절을 가립니다. "씨 발"처럼 띄어 쓴 경우는 이웃 어절을 붙여 찾습니다.
+- 위치를 못 찾으면 문장 전체를 가립니다.
+- 허용 어절(`src/mask.py`의 `ALLOWED_WORDS`, 현재 "꺼져" 계열)은 가리지 않습니다. `/v1/score`의 점수에는 영향이 없습니다.
+- 어절 단위라서 붙여 쓴 "야이병신아"는 통째로 가려집니다.
+- 테스트: `python -m unittest tests.test_mask`
+
 ## 데이터 준비
 
 Kaggle [Korean Hate Chat Data](https://www.kaggle.com/datasets/tanat05/korean-hate-chat-data/versions/7)는 직접 내려받은 뒤 `data/raw/kaggle/`에 둡니다. Kaggle CLI를 쓰는 경우, Kaggle 계정 설정 후 `kaggle datasets download -d tanat05/korean-hate-chat-data -p data/raw/kaggle --unzip`을 실행할 수 있습니다. 내려받은 CSV의 열을 확인해 `--text-column`과 `--label-column`을 지정하세요. 입력 라벨의 0은 clean, 1/2는 offensive로 매핑합니다. 각 행의 `source`를 제공하면 출처별 분할이 가능하고, 아니면 경로/파일 이름을 출처로 기록합니다.
@@ -59,7 +93,7 @@ python -m src.train_cnn --epochs 3
 | 422 | 빈 값, 공백만, 2000자 초과, 형식 오류 |
 | 503 | 모델이 로딩되지 않음 |
 
-모델 파일(`artifacts/model.joblib`)은 저장소에 없습니다. 따로 전달받거나 직접 학습해야 하며, `joblib` 파일은 불러올 때 코드가 실행될 수 있으므로 믿을 수 있는 출처의 파일만 사용하세요. 모델은 서버 시작 때 한 번 읽으므로 교체하면 재시작합니다.
+모델 파일(`artifacts/model.joblib`)은 저장소에 들어 있습니다. 다시 학습하면 이 파일이 덮어써집니다. `joblib` 파일은 불러올 때 코드가 실행될 수 있으므로 믿을 수 있는 출처의 파일만 사용하세요. 모델은 서버 시작 때 한 번 읽으므로 교체하면 재시작합니다.
 
 ### 게임 서버 예시 (Python)
 
