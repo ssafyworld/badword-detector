@@ -9,6 +9,8 @@ import joblib
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from src.mask import mask_text
+
 MODEL_PATH = Path(os.getenv("MODEL_PATH", "artifacts/model.joblib"))
 CACHE_SIZE = int(os.getenv("SCORE_CACHE_SIZE", "10000"))
 _cache = OrderedDict()
@@ -19,6 +21,10 @@ app = FastAPI(title="Korean Chat Safety Scoring API", version="1.0.0")
 
 class ScoreRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+
+class MaskRequest(ScoreRequest):
+    threshold: float = Field(default=0.95, ge=0, le=1)
 
 
 def normalize(text: str) -> str:
@@ -62,3 +68,18 @@ def score(req: ScoreRequest):
         if len(_cache) > CACHE_SIZE:
             _cache.popitem(last=False)
     return {"score": value, "cached": False}
+
+
+def score_many(texts):
+    """여러 문장을 한 번에 채점한다. 캐시는 쓰지 않는다(어절 조각이 캐시를 밀어내지 않게)."""
+    normalized = [normalize(t) for t in texts]
+    column = list(_model.classes_).index("offensive")
+    return [float(p[column]) if t else 0.0 for t, p in zip(normalized, _model.predict_proba(normalized))]
+
+
+@app.post("/v1/mask")
+def mask(req: MaskRequest):
+    if _model is None:
+        raise HTTPException(status_code=503, detail="Model is not loaded. Train it and restart the API.")
+    value, masked = mask_text(req.text, score_many, req.threshold)
+    return {"score": value, "masked": masked}

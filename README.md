@@ -11,13 +11,30 @@ python -m pip install -r requirements.txt
 ```
 
 ```powershell
-python -m uvicorn src.api:app --host 127.0.0.1 --port 8001
+$env:OMP_NUM_THREADS=1
 ```
+
+```powershell
+python -m uvicorn src.api:app --host 127.0.0.1 --port 8001 --workers 4
+```
+
+워커를 4개 띄우세요. 1개로는 욕설 30건이 동시에 들어올 때 대부분 200ms를 넘었습니다(4개는 p95 126ms). 응답이 `realtime`의 500ms 타임아웃을 넘으면 원문이 그대로 전달됩니다.
 
 `http://localhost:8001/health`가 `"status":"ok"`면 준비된 것입니다. 그다음 `realtime/.env`에 `BADWORD_API_URL=http://localhost:8001`을 넣습니다(`api/`가 8000을 쓰므로 8001을 씁니다).
 
 - 모델은 Kaggle [Korean Hate Chat Data](https://www.kaggle.com/datasets/tanat05/korean-hate-chat-data/versions/7)(tanat05, v7, CC BY-NC-SA 4.0)와 직접 라벨링한 댓글로 학습했습니다. **비영리 교육 목적으로만** 사용하고, 재배포할 때는 출처와 같은 라이선스를 밝혀야 합니다.
 - `joblib` 파일은 불러올 때 코드가 실행될 수 있습니다. 이 저장소에서 받은 파일만 사용하세요.
+
+## 마스킹 API
+
+`POST /v1/mask`, 요청 `{"text": "채팅 문장", "threshold": 0.95}` → 응답 `{"score": 0.99, "masked": "너 진짜 *****"}`. `realtime`이 이 API를 씁니다.
+
+- 문장 점수가 `threshold` 이상일 때만 가립니다. 글자 수와 띄어쓰기는 그대로입니다.
+- 어절을 하나씩 다시 채점해 0.77 이상인 어절을 가립니다. "씨 발"처럼 띄어 쓴 경우는 이웃 어절을 붙여 찾습니다.
+- 위치를 못 찾으면 문장 전체를 가립니다.
+- 허용 어절(`src/mask.py`의 `ALLOWED_WORDS`, 현재 "꺼져" 계열)은 가리지 않습니다. `/v1/score`의 점수에는 영향이 없습니다.
+- 어절 단위라서 붙여 쓴 "야이병신아"는 통째로 가려집니다.
+- 테스트: `python -m unittest tests.test_mask`
 
 ## 데이터 준비
 
